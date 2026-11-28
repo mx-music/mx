@@ -820,17 +820,16 @@ defmodule Mx.DesignsTest do
     end
   end
 
-  # The bars' overtones in Iowa's rosewood xylophone, as medians of their ratios to the note from
-  # F4 to D#5.
-  test "xylophone's overtones stand a twelfth and a little over two and a half octaves above its note",
-       ctx do
-    for note <- [65, 68, 71] do
+  # The overtones of Iowa's rosewood xylophone at F4, G#4 and B4 played ff, measured with
+  # mix mx.measure --hits and 8 partials, as ratios to each bar's note; each bar has its own.
+  test "xylophone's overtones stand where each bar's do in the recordings", ctx do
+    for {note, overtones} <- [{65, [3.0, 6.7]}, {68, [3.0, 6.56]}, {71, [3.0, 6.16]}] do
       %{partials: partials} =
         Hits.hit(render(ctx, :xylophone, [note: note, vel: 1], 2), @rate, note, partials: 8)
 
       ratios = Enum.map(partials, & &1.ratio)
 
-      for ratio <- [3.0, 6.39] do
+      for ratio <- overtones do
         assert Enum.any?(ratios, &(abs(&1 / ratio - 1) < 0.02)),
                "note #{note} has no partial at #{ratio}: #{inspect(ratios)}"
       end
