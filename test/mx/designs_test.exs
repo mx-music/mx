@@ -777,8 +777,8 @@ defmodule Mx.DesignsTest do
     end
   end
 
-  # The same recordings are 19.6 dB louder ff than pp, as the median over their notes of the
-  # loudest half second.
+  # The same recordings' C3, C4, C5 and C6 are 30.9 dB louder ff than pp, as the median over the
+  # first half second above 100 Hz, since the pp files rumble below it nearly as loud as the note.
   test "vibraphone at vel 1 is louder than at vel 0.3 by as much as a real vibraphone, and brighter",
        ctx do
     louder =
@@ -792,7 +792,7 @@ defmodule Mx.DesignsTest do
         20 * :math.log10(rms(hard, 0, 0.5) / rms(soft, 0, 0.5))
       end
 
-    assert_in_delta median(louder), 19.6, 6
+    assert_in_delta median(louder), 30.9, 1.5
   end
 
   test "vibraphone plays C3 and F6, the lowest and highest bars of the recordings, at their pitch",
