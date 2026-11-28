@@ -760,17 +760,17 @@ defmodule Mx.DesignsTest do
     end
   end
 
-  # The bars' overtones in the same recordings, as medians of their ratios to the note from C3 to
-  # B3.
-  test "vibraphone's overtones stand two octaves, a little over three octaves and four octaves above its note",
-       ctx do
-    for note <- [48, 53, 58] do
+  # The strongest overtones of the same recordings' C3, F3 and A#3 played ff with the pedal down,
+  # measured with mix mx.measure --hits --partials 8, as ratios to each bar's note; each bar has
+  # its own, and F3's are taken against 175.4 Hz, since E3 still rings under it.
+  test "vibraphone's overtones stand where each bar's do in the recordings", ctx do
+    for {note, overtones} <- [{48, [10.03, 16.12]}, {53, [4.01, 10.02, 15.38]}, {58, [3.0, 10.0]}] do
       %{partials: partials} =
         Hits.hit(render(ctx, :vibraphone, [note: note, vel: 1], 4), @rate, note, partials: 8)
 
       ratios = Enum.map(partials, & &1.ratio)
 
-      for ratio <- [4.01, 10.02, 15.95] do
+      for ratio <- overtones do
         assert Enum.any?(ratios, &(abs(&1 / ratio - 1) < 0.02)),
                "note #{note} has no partial at #{ratio}: #{inspect(ratios)}"
       end
