@@ -101,8 +101,16 @@ defmodule Mx.MixProject do
       assets: %{"documentation/assets" => "assets"},
       before_closing_body_tag: &docs_body_tag/1,
       groups_for_modules: [
-        Music: [Mx, ~r/^Mx\.Music/, ~r/^Mx\.Song/, Mx.Notes, Mx.Tempo, ~r/^Mx\.Pass/],
-        Samples: [Mx.Samples, Mx.Sampled, Mx.GitHub],
+        Music: [
+          Mx,
+          ~r/^Mx\.Music($|\.)/,
+          ~r/^Mx\.Song/,
+          Mx.Notes,
+          Mx.Pattern,
+          Mx.Tempo,
+          ~r/^Mx\.Pass/
+        ],
+        Samples: [Mx.Samples, Mx.Sampled, Mx.Collections, Mx.GitHub],
         Playing: [
           Mx.Session,
           Mx.Player,
@@ -112,13 +120,16 @@ defmodule Mx.MixProject do
           Mx.Out,
           Mx.Watcher,
           Mx.Clock,
+          Mx.Beat,
           Mx.Application
         ],
         Engine: [~r/^Mx\.Engine/, Mx.Synths, Mx.OSC, Mx.Render],
-        Instruments: [~r/^Mx\.Instrument($|\.)/],
+        Instruments: [~r/^Mx\.Instrument($|\.)/, Mx.Piano],
         Measuring: [
           ~r/^Mx\.Measure/,
-          Mx.Fit,
+          ~r/^Mx\.Fit/,
+          Mx.Levels,
+          Mx.Loudness,
           Mx.Signal,
           Mx.FFT,
           Mx.Spectrogram,
@@ -131,9 +142,18 @@ defmodule Mx.MixProject do
         Scores: [
           Mx.Score,
           Mx.Notation,
+          Mx.Import,
+          Mx.MusicXML,
+          Mx.MIDI,
+          Mx.ABC,
+          Mx.Performance,
           ~r/^Mx\.Hum/
         ],
+        Commands: [Mx.CLI, Mx.Command, Mx.Page, Mx.Bench],
         "Test support": [
+          Mx.Pictures,
+          Mx.ScoreNotes,
+          ~r/^Mx\.Test\./,
           Mx.FakeGitHub,
           Mx.Timeline,
           Mx.Voice,
