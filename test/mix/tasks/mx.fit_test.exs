@@ -1028,6 +1028,32 @@ defmodule Mix.Tasks.Mx.FitTest do
       assert_in_delta loudness(times, at.(40)) - loudness(times, at.(127)), recordings, 1.5
     end
 
+    # The strong partials' shares stay under 90%, as the fit's own render's do, since the
+    # measuring misses the strike's short partials.
+    @tag timeout: 600_000
+    test "--check finds vibraphone within 1.5 dB in ERB bands at the median note and 3 dB at the worst from C4 to B4",
+         %{vibraphone: vibraphone} = ctx do
+      list =
+        write_list(ctx, [
+          "C4:B4 40 kept #{vibraphone}/Vibraphone.sustain.pp.C4B4.aif",
+          "C4:B4 80 kept #{vibraphone}/Vibraphone.sustain.mf.C4B4.aif",
+          "C4:B4 127 kept #{vibraphone}/Vibraphone.sustain.ff.C4B4.aif"
+        ])
+
+      output =
+        capture_io(fn -> Mix.Tasks.Mx.Fit.run(["vibraphone", "--struck", list, "--check"]) end)
+
+      assert output =~ "vibraphone against 36 recordings"
+
+      [median, worst] =
+        captures(
+          ~r/ERB bands: ([\d.]+) dB at the median note, the fit [\d.]+; ([\d.]+) dB at the worst/,
+          output
+        )
+
+      assert median <= 1.5 and worst <= 3
+    end
+
     @tag :gpu
     test "the descent leaves no strong partial of the pp C#3 and A5 more than 0.6 dB further off on average than the fit partial by partial",
          %{marimba: marimba} = ctx do

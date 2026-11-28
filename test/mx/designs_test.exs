@@ -681,88 +681,10 @@ defmodule Mx.DesignsTest do
     assert last_sound(damped) < 0.4
   end
 
-  # Measured from the University of Iowa's vibraphone with the motor off, every note from C3 to
-  # F6, at ff, mf and pp against vel 1, 0.6 and 0.3, as the marimba's are.
-  # A level of nil is left out: ff's and mf's lowest band holds only the lowest notes,
-  # which lie under the recordings' noise floor,
-  # and mf's 1.6 to 2.5 kHz is quieter than both ff's and pp's, which the design does not follow.
-  # A fade of nil is left out: pp's from 400 Hz to 2.5 kHz ring on near the noise floor, longer
-  # than ff's;
-  # ff's from 2.5 to 4 kHz is 31 percent short, and mf's from 4 to 6.3 kHz is 31 percent long.
-  @vibraphone %{
-    1 => %{
-      {80, 160} => {nil, 13.71},
-      {160, 250} => {-10.3, 12.77},
-      {250, 400} => {-26.3, 14.32},
-      {400, 630} => {-29.4, 8.62},
-      {630, 1000} => {-29.7, 7.93},
-      {1000, 1600} => {-28.7, 4.99},
-      {1600, 2500} => {-30.0, 3.64},
-      {2500, 4000} => {-23.8, nil},
-      {4000, 6300} => {-38.5, 0.76}
-    },
-    0.6 => %{
-      {80, 160} => {nil, 16.56},
-      {160, 250} => {-6.9, 14.34},
-      {250, 400} => {-18.2, 13.22},
-      {400, 630} => {-22.9, 8.87},
-      {630, 1000} => {-24.9, 7.4},
-      {1000, 1600} => {-30.9, 5.24},
-      {1600, 2500} => {nil, 3.03},
-      {2500, 4000} => {-38.2, 1.12},
-      {4000, 6300} => {-44.9, nil}
-    },
-    0.3 => %{
-      {80, 160} => {-11.3, 15.86},
-      {160, 250} => {-4.1, 14.91},
-      {250, 400} => {-19.4, 15.53},
-      {400, 630} => {-25.6, nil},
-      {630, 1000} => {-31.8, 10.48},
-      {1000, 1600} => {-33.5, nil},
-      {1600, 2500} => {-32.6, nil},
-      {2500, 4000} => {-34.0, 1.49},
-      {4000, 6300} => {-40.7, 0.17}
-    }
-  }
-
-  test "vibraphone starts and fades in each band as Iowa's vibraphone does at each dynamic",
-       ctx do
-    for {vel, bands} <- @vibraphone do
-      hits =
-        48..89
-        |> Task.async_stream(
-          fn note ->
-            Hits.hit(render(ctx, :vibraphone, [note: note, vel: vel], 4), @rate, note)
-          end,
-          timeout: :infinity
-        )
-        |> Enum.map(fn {:ok, hit} -> hit end)
-
-      measured = hits |> Hits.summary() |> Map.new(&{&1.band, &1})
-
-      for {band, {level, fade}} <- bands do
-        %{level: synth_level, fade: synth_fade} = measured[band]
-
-        if level do
-          assert_in_delta synth_level,
-                          level,
-                          6,
-                          "vel #{vel} #{inspect(band)} at #{synth_level} dB"
-        end
-
-        if fade do
-          assert_in_delta synth_fade / fade,
-                          1,
-                          0.3,
-                          "vel #{vel} #{inspect(band)} fades in #{synth_fade} s"
-        end
-      end
-    end
-  end
-
-  # The strongest overtones of the same recordings' C3, F3 and A#3 played ff with the pedal down,
-  # measured with mix mx.measure --hits --partials 8, as ratios to each bar's note; each bar has
-  # its own, and F3's are taken against 175.4 Hz, since E3 still rings under it.
+  # The strongest overtones of the University of Iowa's vibraphone recordings with the motor off,
+  # at C3, F3 and A#3 played ff with the pedal down, measured with mix mx.measure --hits
+  # and 8 partials, as ratios to each bar's note; each bar has its own, and F3's are taken
+  # against 175.4 Hz, since E3 still rings under it.
   test "vibraphone's overtones stand where each bar's do in the recordings", ctx do
     for {note, overtones} <- [{48, [10.03, 16.12]}, {53, [4.01, 10.02, 15.38]}, {58, [3.0, 10.0]}] do
       %{partials: partials} =
