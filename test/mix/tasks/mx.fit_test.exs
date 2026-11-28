@@ -1054,6 +1054,33 @@ defmodule Mix.Tasks.Mx.FitTest do
       assert median <= 1.5 and worst <= 3
     end
 
+    # The fit's own render is 2.2 dB off at the median note here, since the bars' sound is mostly
+    # short partials in the strike, which the measuring misses; this holds the synth where it was
+    # heard as good.
+    @tag timeout: 600_000
+    test "--check finds xylophone within 3 dB in ERB bands at the median note and 6 dB at the worst from F4 to B4",
+         %{xylophone: xylophone} = ctx do
+      list =
+        write_list(ctx, [
+          "F4:B4 40 kept #{xylophone}/xylophone.rosewood.pp.F4B4.aif",
+          "F4:B4 80 kept #{xylophone}/xylophone.rosewood.mf.F4B4.aif",
+          "F4:B4 127 kept #{xylophone}/xylophone.rosewood.ff.F4B4.aif"
+        ])
+
+      output =
+        capture_io(fn -> Mix.Tasks.Mx.Fit.run(["xylophone", "--struck", list, "--check"]) end)
+
+      assert output =~ "xylophone against 21 recordings"
+
+      [median, worst] =
+        captures(
+          ~r/ERB bands: ([\d.]+) dB at the median note, the fit [\d.]+; ([\d.]+) dB at the worst/,
+          output
+        )
+
+      assert median <= 3 and worst <= 6
+    end
+
     @tag :gpu
     test "the descent leaves no strong partial of the pp C#3 and A5 more than 0.6 dB further off on average than the fit partial by partial",
          %{marimba: marimba} = ctx do
