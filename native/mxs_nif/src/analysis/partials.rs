@@ -423,17 +423,25 @@ pub fn measure(sound: &[f64], rate: f64, note: f64, seconds: f64, exact: bool, t
             spectra.resolution,
         );
         // The grid's pitch can sit a few cents off where the bell's partials pull its score, so the first harmonics settle it.
-        median(
-            &(1..=4)
-                .map(|n| {
-                    settle(
-                        &spectra,
-                        n as f64 * rough,
-                        (n as f64 * rough * 0.03).max(spectra.resolution),
-                    ) / n as f64
-                })
-                .collect::<Vec<_>>(),
-        )
+        let first = &spectra.frames[spectra.settled().start];
+        let settled: Vec<(f64, f64)> = (1..=4)
+            .map(|n| {
+                let width = (n as f64 * rough * 0.03).max(spectra.resolution);
+                let freq = settle(&spectra, n as f64 * rough, width);
+                (
+                    freq / n as f64,
+                    peak_near(first, spectra.bin, freq, spectra.bin).1,
+                )
+            })
+            .collect();
+        let mut by_level = settled.clone();
+        by_level.sort_by(|a, b| b.1.total_cmp(&a.1));
+        // A bar's harmonics above the first may be missing, and a loud overtone may sit near one, so a harmonic standing well above the rest sets the pitch alone.
+        if by_level[0].1 > by_level[1].1 + 6.0 {
+            by_level[0].0
+        } else {
+            median(&settled.iter().map(|s| s.0).collect::<Vec<_>>())
+        }
     };
     let top = top.min(0.45 * rate);
     let harmonics: Vec<f64> = (1..)
@@ -652,6 +660,46 @@ fn line(points: &[(f64, f64)]) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bell_keeps_its_fundamental_though_a_loud_overtone_lies_near_a_harmonic_of_a_sharper_pitch()
+    {
+        let rate = 48000.0;
+        // A bar 14 cents above C6, with an overtone 10 dB down just over three times it, as a third harmonic of a pitch 26 cents higher.
+        let f0 = 1055.0;
+        let partials = [
+            (f0, 1.0, 1.5),
+            (3213.0, 0.32, 0.6),
+            (3165.0, 0.06, 0.4),
+            (6309.0, 0.04, 0.3),
+        ];
+        let sound: Vec<f64> = (0..(rate * 2.0) as usize)
+            .map(|i| {
+                let t = i as f64 / rate;
+                partials
+                    .iter()
+                    .map(|(f, a, fall)| a * (2.0 * PI * f * t).sin() * (-t / fall).exp())
+                    .sum::<f64>()
+                    * 0.3
+            })
+            .collect();
+        let note = measure(&sound, rate, 84.0, 1.5, false, 8000.0);
+        assert!(
+            (note.f0 / f0 - 1.0).abs() < 0.002,
+            "pitch {} Hz against {f0}",
+            note.f0
+        );
+        assert!(
+            note.partials
+                .iter()
+                .any(|p| p.harmonic == 1 && (p.freq / f0 - 1.0).abs() < 0.002),
+            "no fundamental near {f0}: {:?}",
+            note.partials
+                .iter()
+                .map(|p| (p.freq, p.harmonic))
+                .collect::<Vec<_>>()
+        );
+    }
 
     #[test]
     fn reading_a_frame_with_its_weights_gives_what_follow_reads() {
