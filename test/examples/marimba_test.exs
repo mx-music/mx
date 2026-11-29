@@ -15,18 +15,19 @@ defmodule Mx.Examples.MarimbaTest do
 
   test "the sweep runs from F1 to C7 and back" do
     sweep = print(0)
-    assert sweep =~ ~r/\nbeat 0 +play 29 vel: 0.6\n/
-    assert sweep =~ ~r/play 96 vel: 0.6\n/
-    assert sweep =~ ~r/play 29 vel: 0.6\n\z/
+    assert sweep =~ ~r/\nbeat 0 +play 29 vel: 0.6, amp: 0.5\n/
+    assert sweep =~ ~r/play 96 vel: 0.6, amp: 0.5\n/
+    assert sweep =~ ~r/play 29 vel: 0.6, amp: 0.5\n\z/
   end
 
   test "the melody is rolled by two mallets in turn over a bass bar" do
     assert print(1) =~
-             ~r/\nbeat 0 +play 36 vel: 0.7\nbeat 0 +play 76 vel: 0.5\nbeat 0.125 +play 67 vel: 0.4\nbeat 0.25 +play 76 vel: 0.5\n/
+             ~r/\nbeat 0 +play 36 vel: 0.7, amp: 0.5\nbeat 0 +play 76 vel: 0.5, amp: 0.5\nbeat 0.125 +play 67 vel: 0.4, amp: 0.5\nbeat 0.25 +play 76 vel: 0.5, amp: 0.5\n/
   end
 
   test "the low bars and then the high ones play the same arpeggio" do
-    assert print(3) =~ ~r/\nbeat 0 +play 36 vel: 0.7\n.*\nbeat 4 +play 84 vel: 0.7\n/s
+    assert print(3) =~
+             ~r/\nbeat 0 +play 36 vel: 0.7, amp: 0.5\n.*\nbeat 4 +play 84 vel: 0.7, amp: 0.5\n/s
   end
 
   test "the examples guide points to the solo, and the synth designs license names the recordings" do

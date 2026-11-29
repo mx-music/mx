@@ -6,7 +6,7 @@ defmodule Marimba do
 
   use Mx.Song, tempo: 80
 
-  part :marimba, synth: :marimba
+  part :marimba, synth: :marimba, defaults: [amp: 0.5]
 
   def song do
     repeat(
