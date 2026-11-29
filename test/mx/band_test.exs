@@ -1526,7 +1526,7 @@ defmodule Mx.BandTest do
         )
 
       {band, _} =
-        start(first, ctx, ctx.hand_opts ++ [start_us: Clock.now() - 1_200_000])
+        start_late(first, ctx, ctx.hand_opts, :a)
 
       :ok = Band.subscribe(band)
       assert_receive {:handed, :a, {0, 8}, 0, _events}
@@ -1578,7 +1578,7 @@ defmodule Mx.BandTest do
     test "plays a range of the recording into the part's effects from the first whole beat 150 ms away, beside the part's notes",
          ctx do
       {band, _start_us} =
-        start(ctx.song, ctx, ctx.opts ++ [start_us: Clock.now() - 1_200_000])
+        start_late(ctx.song, ctx, ctx.opts, :voice)
 
       assert_receive {:started_fx, [echo: _]}
 
@@ -1637,11 +1637,7 @@ defmodule Mx.BandTest do
         "part(:flute, loop(8, fn _, _ -> seq(for _ <- 1..8, do: seq([note(72, 0.5, amp: 0.5, breath: 0.3, pan: -0.5), rest(0.5)])) end), synth: :flute)"
 
       {band, _start_us} =
-        start(
-          load(ctx, song(60, [flute])),
-          ctx,
-          opts ++ [start_us: Clock.now() - 1_200_000]
-        )
+        start_late(load(ctx, song(60, [flute])), ctx, opts, :flute)
 
       assert_receive {:handed, :flute, {0, 8}, 0, _events}
       %{band: band, flute: flute, hand_opts: opts}
@@ -2241,6 +2237,29 @@ defmodule Mx.BandTest do
     {:ok, band} = Band.start_link(opts)
     driven(band, ctx)
     {band, opts[:start_us]}
+  end
+
+  # A band started 1.2 s in the past has each loop's first pass that late, and each says so.
+  defp start_late(song, ctx, opts, loop) do
+    {started, warned} =
+      with_io(:stderr, fn ->
+        started = start(song, ctx, opts ++ [start_us: Clock.now() - 1_200_000])
+        warned_of_late(loop, 200)
+        started
+      end)
+
+    assert warned =~ ~r/^loop #{loop} is 1\d{3} ms late/m
+    started
+  end
+
+  defp warned_of_late(loop, tries) do
+    {_input, output} = :standard_error |> Process.whereis() |> StringIO.contents()
+
+    cond do
+      output =~ "loop #{loop} is" -> :ok
+      tries == 0 -> flunk("loop #{loop} never said it was late")
+      true -> Process.sleep(10) && warned_of_late(loop, tries - 1)
+    end
   end
 
   # Has every loop of the band work out what is due now, as a band playing live has each do as it

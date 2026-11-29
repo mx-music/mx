@@ -121,24 +121,34 @@ defmodule Mx.WatcherTest do
     end
 
     @tag :tmp_dir
-    test "is sent each save that loads, numbered, loaded once and within 20 ms", ctx do
+    test "is sent each save that loads, numbered and loaded once", ctx do
       Watcher.subscribe(ctx.watcher)
-      saved = String.replace(ctx.source, "60", "62")
+      saved = String.replace(ctx.source, "note(60", "note(62")
       File.write!(ctx.path, saved)
-      at = System.monotonic_time(:millisecond)
 
       assert_receive {:mx_loaded, 1, {:ok, %{source: ^saved} = described}}
       assert [%{name: :melody, notes: [[+0.0, _held, 62 | _]]}] = described.parts
       assert_received {:song, %Song{loops: [loop]}}
       assert {:ok, %{events: [{0, 62, []}]}} = Mx.Pass.events(loop, 0)
-      assert_received {:evaluated, started}
-      assert started - at <= 20
+      assert_received {:evaluated, _started}
       refute_receive {:evaluated, _}
       refute_received {:mx_loaded, _, _}
       assert Watcher.description(ctx.watcher) == {1, {:ok, described}}
 
-      File.write!(ctx.path, String.replace(ctx.source, "60", "64"))
+      File.write!(ctx.path, String.replace(ctx.source, "note(60", "note(64"))
       assert_receive {:mx_loaded, 2, {:ok, _described}}
+    end
+
+    # A busy machine can delay the watcher's next look at the file.
+    @tag :tmp_dir
+    @tag :timing
+    test "starts loading a save within 20 ms", ctx do
+      Watcher.subscribe(ctx.watcher)
+      File.write!(ctx.path, String.replace(ctx.source, "note(60", "note(62"))
+      at = System.monotonic_time(:millisecond)
+      assert_receive {:mx_loaded, 1, _described}
+      assert_received {:evaluated, started}
+      assert started - at <= 20
     end
 
     @tag :tmp_dir
@@ -172,9 +182,9 @@ defmodule Mx.WatcherTest do
     @tag :tmp_dir
     test "two saves 10 ms apart end with the second loaded", ctx do
       Watcher.subscribe(ctx.watcher)
-      File.write!(ctx.path, String.replace(ctx.source, "60", "62"))
+      File.write!(ctx.path, String.replace(ctx.source, "note(60", "note(62"))
       Process.sleep(10)
-      second = String.replace(ctx.source, "60", "64")
+      second = String.replace(ctx.source, "note(60", "note(64")
       File.write!(ctx.path, second)
       assert_receive {:mx_loaded, number, {:ok, %{source: ^second}}}
       assert {^number, {:ok, %{source: ^second} = described}} = Watcher.description(ctx.watcher)
