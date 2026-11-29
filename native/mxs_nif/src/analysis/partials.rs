@@ -449,17 +449,6 @@ pub fn measure(sound: &[f64], rate: f64, note: f64, seconds: f64, exact: bool, t
         .take_while(|f| *f <= top)
         .collect();
     let first_floor = Floor::new(&spectra, &harmonics);
-    // A drum's partials are not harmonics, so with its pitch given they are looked for from just above it; a string's from halfway to its second harmonic, clear of the fundamental's skirt.
-    let others = others(
-        &spectra,
-        f0,
-        top,
-        &first_floor,
-        if exact { 1.06 } else { 1.5 },
-    );
-    let mut every = harmonics.clone();
-    every.extend(others.iter().cloned());
-    let floor = Floor::new(&spectra, &every);
     // A peak further than this from a whole multiple is another partial, such as a tine's bell, standing in for a harmonic the note lacks.
     let width = |target: f64| (target * 0.01).min(0.25 * f0).max(spectra.resolution);
     let mut freqs: Vec<(f64, u32)> = vec![];
@@ -479,6 +468,18 @@ pub fn measure(sound: &[f64], rate: f64, note: f64, seconds: f64, exact: bool, t
             freqs.push((freq, n as u32 + 1));
         }
     }
+    // A drum's partials are not harmonics, so with its pitch given they are looked for from just above it; a string's from halfway to its second harmonic, clear of the fundamental's skirt.
+    let others = others(
+        &spectra,
+        f0,
+        top,
+        &first_floor,
+        if exact { 1.06 } else { 1.5 },
+        &freqs.iter().map(|f| f.0).collect::<Vec<_>>(),
+    );
+    let mut every = harmonics.clone();
+    every.extend(others.iter().cloned());
+    let floor = Floor::new(&spectra, &every);
     for freq in &others {
         let freq = settle(&spectra, *freq, spectra.resolution);
         // Two partials closer than twice the window's resolution cannot be told apart reliably, so the weaker is dropped.
@@ -550,8 +551,16 @@ fn pitch(frame: &[f64], bin: f64, guess: f64, _resolution: f64) -> f64 {
     .unwrap()
 }
 
-// Peaks over the first 20 ms of settled frames above `above` times the pitch that stand clear of the harmonics and of the floor, strongest first, so a sidelobe gives way to the peak it leans on.
-fn others(spectra: &Spectra, f0: f64, top: f64, floor: &Floor, above: f64) -> Vec<f64> {
+// Peaks over the first 20 ms of settled frames above `above` times the pitch that stand clear of the harmonics found and of the floor, strongest first, so a sidelobe gives way to the peak it leans on.
+// A stiff string's overtone can stand too far from a whole multiple to be its harmonic, so only the harmonics found keep peaks away.
+fn others(
+    spectra: &Spectra,
+    f0: f64,
+    top: f64,
+    floor: &Floor,
+    above: f64,
+    harmonics: &[f64],
+) -> Vec<f64> {
     let mut peaks: Vec<(f64, f64)> = vec![];
     let last = ((top / spectra.bin) as usize).min(spectra.frames[0].len() - 3);
     let near = (0.06 * f0).max(2.0 * spectra.resolution);
@@ -565,7 +574,9 @@ fn others(spectra: &Spectra, f0: f64, top: f64, floor: &Floor, above: f64) -> Ve
                 && frame[i] >= frame[i + 1]
                 && frame[i] > frame[i - 2]
                 && frame[i] >= frame[i + 2];
-            let off = ((freq / f0) - (freq / f0).round()).abs() * f0;
+            let off = harmonics
+                .iter()
+                .fold(f64::INFINITY, |off, h| off.min((freq - h).abs()));
             if local && off > near && freq > above * f0 && db(frame[i]) > floor.at(freq) + CLEAR {
                 peaks.push(peak_near(frame, spectra.bin, freq, spectra.bin));
             }
@@ -698,6 +709,39 @@ mod tests {
                 .iter()
                 .map(|p| (p.freq, p.harmonic))
                 .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_string_keeps_an_overtone_too_sharp_for_a_harmonic_at_its_own_frequency() {
+        let rate = 48000.0;
+        // A harp's G#6, whose stiff string lifts its third partial 1.1% over three times the pitch, out of the third harmonic's reach.
+        let f0 = 1660.0;
+        let partials = [
+            (f0, 1.0, 1.0),
+            (3352.0, 0.03, 0.5),
+            (5038.0, 0.15, 0.3),
+            (6722.0, 0.02, 0.2),
+        ];
+        let sound: Vec<f64> = (0..(rate * 2.0) as usize)
+            .map(|i| {
+                let t = i as f64 / rate;
+                partials
+                    .iter()
+                    .map(|(f, a, fall)| a * (2.0 * PI * f * t).sin() * (-t / fall).exp())
+                    .sum::<f64>()
+                    * 0.3
+            })
+            .collect();
+        let note = measure(&sound, rate, 92.0, 1.5, false, 8000.0);
+        let found: Vec<(f64, u32)> = note.partials.iter().map(|p| (p.freq, p.harmonic)).collect();
+        assert!(
+            found.iter().any(|(f, _)| (f / 5038.0 - 1.0).abs() < 0.001),
+            "no partial at 5038 Hz: {found:?}"
+        );
+        assert!(
+            !found.iter().any(|(f, _)| (5045.0..5200.0).contains(f)),
+            "a partial on the overtone's skirt: {found:?}"
         );
     }
 
