@@ -19,7 +19,7 @@ defmodule Mix.Tasks.Mx.ImportRecordingTest do
     {:ok, imported} = Mx.Import.song(@aria, tempo: tempo, part: parts, out: out)
     File.write!(out, imported.source)
     wav = Path.join(dir, "at#{tempo}.wav")
-    :ok = Mx.Render.render(out, wav, seconds: seconds, force: true)
+    capture_io(fn -> assert :ok = Mx.Render.render(out, wav, seconds: seconds, force: true) end)
     wav
   end
 

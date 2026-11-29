@@ -1,6 +1,8 @@
 defmodule Mx.SynthsFamilyTest do
   use ExUnit.Case, async: true, group: :engine
 
+  import ExUnit.CaptureIO
+
   test "the flute is one of the winds, meant to play from B3 to D flat 7" do
     assert Mx.Synths.family(:flute) == :winds
     assert Mx.Synths.range(:flute) == {59, 97}
@@ -41,7 +43,7 @@ defmodule Mx.SynthsFamilyTest do
     )
 
     wav = Path.join(dir, "low.wav")
-    :ok = Mx.Render.render(song, wav, seconds: 1.5, force: true)
+    capture_io(fn -> assert :ok = Mx.Render.render(song, wav, seconds: 1.5, force: true) end)
     {:ok, audio} = Mx.Audio.read(wav)
     assert audio.samples |> Enum.map(&abs/1) |> Enum.max() > 0.01
   end
