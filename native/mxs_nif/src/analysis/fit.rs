@@ -7,6 +7,7 @@ use super::hz;
 use super::partials::{self, CLEAR, HOP, LEAD, Note, Track};
 use super::room::{self, Room};
 use rustler::NifMap;
+use std::f64::consts::PI;
 
 /// The seconds after the strike each partial's level is given at.
 pub const TIMES: [f64; 37] = [
@@ -306,12 +307,26 @@ pub fn fit(recording: &Recording) -> (Figures, Note) {
         recorded.spectra.settled().start,
         room,
     );
+    // The partials' rise is read before the noise is fitted, so the noise does not stand in for a partial the windows blur at the strike.
+    rise_partials(&mut figures, &recorded, sound, rate);
     let rendered = render(&figures, rate, 0.05, seconds + 0.1);
+    // The noise is read between the partials, so a line the measure could not part from its neighbour is not taken for noise across its band.
+    let clear = 4.0 * recorded.spectra.resolution;
     let gaps: Vec<Vec<usize>> = bands
         .iter()
         .map(|(low, high)| {
             let (a, b) = bins(&recorded.spectra, *low, *high);
-            (a..b).collect()
+            let between: Vec<usize> = (a..b)
+                .filter(|&i| {
+                    let freq = i as f64 * recorded.spectra.bin;
+                    freqs.iter().all(|f| (freq - f).abs() > clear)
+                })
+                .collect();
+            if between.is_empty() {
+                (a..b).collect()
+            } else {
+                between
+            }
         })
         .collect();
     let sines = band_powers(
@@ -356,7 +371,91 @@ pub fn fit(recording: &Recording) -> (Figures, Note) {
         0,
         room,
     );
+    rise_partials(&mut figures, &recorded, sound, rate);
     (figures, recorded)
+}
+
+/// The longest a partial's look at its rise may spread a moment across, as the deviation of its Gaussian in seconds.
+const SHARPEST: f64 = 0.002;
+/// How far under a partial each neighbour must fall through the Gaussian it is read with, in dB, so the reading moves by under 1.5 dB.
+const LEAK: f64 = -15.0;
+/// How many dB a Gaussian of deviation 1 second takes off a frequency 1 Hz away: 20 log10(e) times 2 pi squared.
+const LEAK_DB: f64 = 171.5;
+
+/// Sets each partial's levels over the first window after the strike to its levels in the recording, which the frames' windows, 80 ms long or more, blur while they take in the strike.
+/// A partial is read through a Gaussian as narrow in time as its neighbours allow, each by how loud it is and how near; one whose neighbours stand too close to read takes the median rise of those that could be read, and is only lowered by it.
+fn rise_partials(figures: &mut Figures, recorded: &Note, sound: &[f64], rate: f64) {
+    let struck = recorded.spectra.struck();
+    let risen = TIMES.partition_point(|t| *t < recorded.spectra.window);
+    let others: Vec<(f64, f64)> = recorded
+        .partials
+        .iter()
+        .chain(&recorded.left_out)
+        .map(|t| (t.freq, t.strike(0.1)))
+        .collect();
+    let rises: Vec<Option<Vec<f64>>> = recorded
+        .partials
+        .iter()
+        .map(|track| {
+            let own = track.strike(0.1);
+            let deviation = others
+                .iter()
+                .filter(|(f, _)| (*f - track.freq).abs() > 1.0)
+                .map(|(f, level)| {
+                    let apart = (f - track.freq).abs();
+                    ((level - own - LEAK).max(0.0) / (LEAK_DB * apart * apart)).sqrt()
+                })
+                .fold(SHARPEST / 4.0, f64::max);
+            (deviation <= SHARPEST).then(|| {
+                let level = |t: f64| {
+                    20.0 * envelope(sound, rate, struck + t * rate, track.freq, deviation).log10()
+                };
+                TIMES[..=risen].iter().map(|t| level(*t)).collect()
+            })
+        })
+        .collect();
+    let read: Vec<&Vec<f64>> = rises.iter().flatten().collect();
+    if read.is_empty() {
+        return;
+    }
+    let typical: Vec<f64> = (0..risen)
+        .map(|i| super::median(&read.iter().map(|r| r[i] - r[risen]).collect::<Vec<_>>()))
+        .collect();
+    for (partial, rise) in figures.partials.iter_mut().zip(&rises) {
+        let reached = partial.levels[risen];
+        match rise {
+            Some(read) => {
+                for (level, heard) in partial.levels.iter_mut().zip(&read[..risen]) {
+                    *level = *heard;
+                }
+            }
+            None => {
+                for (level, from_risen) in partial.levels.iter_mut().zip(&typical) {
+                    *level = level.min(reached + from_risen);
+                }
+            }
+        }
+    }
+}
+
+/// The amplitude of `freq` in `sound` around sample `at`, read through a Gaussian of `deviation` seconds.
+fn envelope(sound: &[f64], rate: f64, at: f64, freq: f64, deviation: f64) -> f64 {
+    let spread = (3.0 * deviation * rate) as isize;
+    let centre = at.round() as isize;
+    let step = 2.0 * PI * freq / rate;
+    let (mut re, mut im, mut weights) = (0.0, 0.0, 0.0);
+    for k in -spread..=spread {
+        let i = centre + k;
+        if i < 0 || i as usize >= sound.len() {
+            continue;
+        }
+        let weight = (-0.5 * (k as f64 / (deviation * rate)).powi(2)).exp();
+        let phase = step * i as f64;
+        re += weight * sound[i as usize] * phase.cos();
+        im -= weight * sound[i as usize] * phase.sin();
+        weights += weight;
+    }
+    2.0 * (re * re + im * im).sqrt() / weights.max(1e-12)
 }
 
 // The last of the times a recording measured for `seconds` reaches, where the last window ends.
@@ -1419,4 +1518,138 @@ fn resample(sound: &[f64], from: f64, to: f64) -> Vec<f64> {
                 .sum()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::PI;
+
+    // A G#6 string whose harmonics rise over `rise` seconds to their peak and then fall.
+    fn plucked(rise: f64) -> Vec<f64> {
+        let rate = 48000.0;
+        let f0 = 1661.2;
+        let partials = [(1.0, 1.0, 0.8), (2.0, 0.06, 0.4), (3.0, 0.05, 0.3)];
+        (0..(rate * 1.6) as usize)
+            .map(|i| {
+                let t = i as f64 / rate;
+                let rising = if rise > 0.0 {
+                    1.0 - (-t / rise).exp()
+                } else {
+                    1.0
+                };
+                partials
+                    .iter()
+                    .map(|(n, a, fall)| a * (2.0 * PI * n * f0 * t).sin() * (-t / fall).exp())
+                    .sum::<f64>()
+                    * rising
+                    * 0.3
+            })
+            .collect()
+    }
+
+    fn fundamental(sound: &[f64]) -> Partial {
+        let recording = Recording {
+            sound,
+            rate: 48000.0,
+            note: 92.0,
+            seconds: 1.5,
+            exact: false,
+            top: 8000.0,
+            room: None,
+        };
+        let (figures, _) = fit(&recording);
+        figures
+            .partials
+            .into_iter()
+            .find(|p| p.harmonic == 1)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_partial_that_rises_over_milliseconds_is_fitted_rising() {
+        let partial = fundamental(&plucked(0.008));
+        let early = partial.levels[1] - partial.levels[7];
+        assert!(early < -6.0, "at 2.5 ms {early} dB from its level at 30 ms");
+    }
+
+    #[test]
+    fn a_partial_loudest_at_the_strike_keeps_its_level_there() {
+        let rate = 48000.0;
+        let f0 = 1661.2;
+        let sound: Vec<f64> = (0..(rate * 1.6) as usize)
+            .map(|i| {
+                let t = i as f64 / rate;
+                let string =
+                    (2.0 * PI * f0 * t).sin() * (-t / 0.8).exp() * (1.0 - (-t / 0.008).exp());
+                let knock = 0.3 * (2.0 * PI * 3.0 * f0 * t).sin() * (-t / 0.02).exp();
+                0.3 * (string + knock)
+            })
+            .collect();
+        let recording = Recording {
+            sound: &sound,
+            rate,
+            note: 92.0,
+            seconds: 1.5,
+            exact: false,
+            top: 8000.0,
+            room: None,
+        };
+        let (figures, _) = fit(&recording);
+        let knock = figures.partials.iter().find(|p| p.harmonic == 3).unwrap();
+        let early = knock.levels[1] - knock.levels[7];
+        assert!(early > 6.0, "at 2.5 ms {early} dB from its level at 30 ms");
+    }
+
+    #[test]
+    fn a_partial_struck_at_once_is_fitted_at_its_level_from_the_start() {
+        let partial = fundamental(&plucked(0.0));
+        let early = partial.levels[1] - partial.levels[7];
+        assert!(early > -2.0, "at 2.5 ms {early} dB from its level at 30 ms");
+    }
+    #[test]
+    fn a_pair_of_lines_too_close_to_part_is_not_fitted_as_noise() {
+        let rate = 48000.0;
+        let f0 = 1661.2;
+        let mut seed = 1u64;
+        let sound: Vec<f64> = (0..(rate * 1.6) as usize)
+            .map(|i| {
+                let t = i as f64 / rate;
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let hiss = ((seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 1e-4;
+                // A string's second partial as two lines 26 Hz apart, which the window cannot part.
+                let pair = [3326.0, 3352.0]
+                    .iter()
+                    .map(|f| 0.05 * (2.0 * PI * f * t).sin())
+                    .sum::<f64>();
+                0.3 * ((2.0 * PI * f0 * t).sin() + pair) * (-t / 0.5).exp() + hiss
+            })
+            .collect();
+        let recording = Recording {
+            sound: &sound,
+            rate,
+            note: 92.0,
+            seconds: 1.5,
+            exact: false,
+            top: 8000.0,
+            room: None,
+        };
+        let (figures, _) = fit(&recording);
+        let loudest = |band: &Band| band.levels[..8].iter().cloned().fold(SILENT, f64::max);
+        let mut levels: Vec<f64> = figures.noise.iter().map(loudest).collect();
+        let pair = figures
+            .noise
+            .iter()
+            .find(|b| b.low <= 3340.0 && 3340.0 < b.high)
+            .map(loudest)
+            .unwrap();
+        levels.sort_by(f64::total_cmp);
+        let typical = levels[levels.len() / 2];
+        assert!(
+            pair < typical + 10.0,
+            "the pair's band at {pair} dB against {typical} dB for a typical band"
+        );
+    }
 }
