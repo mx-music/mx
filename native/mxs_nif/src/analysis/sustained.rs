@@ -1123,6 +1123,8 @@ pub fn check(
         levels: (total_theirs, total_ours),
         pitch: (cents(theirs.note.f0), cents(ours.note.f0)),
         room: vec![],
+        attack: None,
+        lost: None,
     }
 }
 

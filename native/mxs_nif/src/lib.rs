@@ -1013,13 +1013,14 @@ fn check_fit_struck(recording: Struck, how: String) -> NifResult<analysis::fit::
     Ok(analysis::fit::own(&figures, &recording))
 }
 
-/// One recording of a struck note, given as to `fit_struck`, beside a render of the synth when given and the fit's own render, frame by frame at `times` seconds after the strike.
+/// One recording of a struck note, given as to `fit_struck`, beside a render of the synth when given and the fit's own render, frame by frame at `times` seconds after the strike, its bands read through a `window` of so many seconds when given.
 #[rustler::nif(schedule = "DirtyCpu")]
 fn frames_struck(
     recording: Struck,
     rendered: Option<Sound>,
     times: Vec<f64>,
     how: String,
+    window: Option<f64>,
 ) -> NifResult<analysis::fit::Frames> {
     let ((data, format, rate), within, (note, _velocity, seconds, exact, top, dry)) = recording;
     let (theirs, room) = span_in_room(&data, &format, within, rate, (note, dry))?;
@@ -1040,7 +1041,9 @@ fn frames_struck(
         room: room.as_ref(),
     };
     let fitted = struck_fit(&recording, fitting(&how)?);
-    Ok(analysis::fit::frames(&recording, fitted, synth, &times))
+    Ok(analysis::fit::frames(
+        &recording, fitted, synth, &times, window,
+    ))
 }
 
 /// A tour for listening of recordings of struck notes, each given as to `fit_struck`, beside renders given as their data, format and rate, as 32-bit floats at the renders' rate.

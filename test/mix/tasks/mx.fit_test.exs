@@ -411,6 +411,12 @@ defmodule Mix.Tasks.Mx.FitTest do
                ~r/^ERB bands: [\d.]+ dB at the median note, the fit [\d.]+; [\d.]+ dB at the worst, [cd]4 vel 127, the fit [\d.]+$/m
 
       assert output =~
+               ~r/^attack in third octaves through short windows: [\d.]+, [\d.]+, [\d.]+ dB at the median note over 0-20, 20-60 and 60-150 ms, the fit [\d.]+, [\d.]+, [\d.]+$/m
+
+      assert output =~
+               ~r/^\d+ peaks within 30 dB of the loudest as the note starts: \d+ lacking, the fit \d+(, most at [cd]4 vel 127, \d+)?$/m
+
+      assert output =~
                ~r/^  [cd]4 vel 127, [\d.]+ harmonic \d+, [\d.]+ dB down: first 20 ms [-+][\d.]+ dB, the fit [-+][\d.]+, mean [\d.]+ dB, the fit [\d.]+$/m
 
       assert output =~
@@ -546,9 +552,44 @@ defmodule Mix.Tasks.Mx.FitTest do
         Mix.Tasks.Mx.Fit.run(~w(piano --struck #{list} --check --note C4))
       end
 
-      assert_raise Mix.Error, "--until and --csv need --note and --vel", fn ->
+      assert_raise Mix.Error, "--until, --csv and --window need --note and --vel", fn ->
         Mix.Tasks.Mx.Fit.run(~w(piano --struck #{list} --check --until 1))
       end
+
+      assert_raise Mix.Error, "--until, --csv and --window need --note and --vel", fn ->
+        Mix.Tasks.Mx.Fit.run(~w(piano --struck #{list} --check --window 5))
+      end
+
+      assert_raise Mix.Error, "give --window in milliseconds from 1 to 250, not 500.0", fn ->
+        Mix.Tasks.Mx.Fit.run(~w(piano --struck #{list} --check --note C4 --vel 127 --window 500))
+      end
+    end
+
+    test "--check --note --window reads the bands through windows that long, and the partials through their own",
+         ctx do
+      write_wav(ctx.tmp_dir, "c4.wav", struck_note(60, 2))
+      list = write_list(ctx, ["C4 127 kept c4.wav"])
+      args = ~w(piano --struck #{list} --check --note C4 --vel 127)
+      long = capture_io(fn -> Mix.Tasks.Mx.Fit.run(args) end)
+      short = capture_io(fn -> Mix.Tasks.Mx.Fit.run(args ++ ~w(--window 5)) end)
+
+      assert short =~ ~r/^ERB bands, read through 5\.00 ms windows\n/m
+      [partials | _] = String.split(short, "\nERB bands")
+      assert String.starts_with?(long, partials <> "\nERB bands\n")
+
+      # Through 5 ms windows the recording's fundamental is struck by 5 ms and holds, where
+      # 80 ms windows take 30 ms to rise to it.
+      band = fn output ->
+        [_, row] = Regex.run(~r/^252-308 Hz\n  recording +(.*)$/m, output)
+        figures = String.split(row)
+        {at_0, at_5, at_30} = {Enum.at(figures, 1), Enum.at(figures, 2), Enum.at(figures, 7)}
+        {String.to_float(at_0), String.to_float(at_5), String.to_float(at_30)}
+      end
+
+      {at_0, at_5, at_30} = band.(short)
+      assert at_5 - at_0 > 6 and abs(at_30 - at_5) < 3
+      {_, long_5, long_30} = band.(long)
+      assert long_30 - long_5 > 1.5
     end
 
     test "--check reads the synth at its own pitch, so a note 10 cents up keeps every strong partial's gaps and reads 10 cents off" do
@@ -591,6 +632,20 @@ defmodule Mix.Tasks.Mx.FitTest do
       assert gap > 3 * off.erb
       # A window of 80 ms holds part of the tone when it is centred from 0.56 to 0.74 seconds.
       assert from >= 0.5 and from <= 0.74
+    end
+
+    test "a check gives the attack through short windows and the recording's peaks the render lacks" do
+      # A C4 with an overtone at 3.44 times its pitch, between harmonics, which the render lacks.
+      recording = with_floor(struck_note(60, 2, ratios: [1, 2, 3, 4, 3.44]))
+      same = Mxs.Native.check_struck(struck(recording), packed(recording))
+      lacking = Mxs.Native.check_struck(struck(recording), packed(struck_note(60, 2)))
+
+      {0, count} = same.lost
+      assert count >= 4
+      assert lacking.lost == {1, count}
+      assert Enum.all?(same.attack, &(&1 < 0.5))
+      # The overtone's band holds little else once the harmonics' skirts narrow, 60 ms on.
+      assert Enum.at(lacking.attack, 2) > Enum.at(same.attack, 2) + 1
     end
 
     test "--check prints the 50 ms furthest off in ERB bands, its note and where it starts",
@@ -736,6 +791,7 @@ defmodule Mix.Tasks.Mx.FitTest do
                ~r/within 2 dB over the attack, the fit \d+%, \d+% within 2 dB on average where it holds/
 
       assert output =~ ~r/ERB bands: [\d.]+ dB at the median note, the fit [\d.]+/
+      refute output =~ "attack in third octaves"
     end
 
     test "--tour writes each recording followed by the synth", ctx do

@@ -1,5 +1,15 @@
 # Changelog for mx v0.3
 
+## Unreleased
+
+### 1. Enhancements
+
+  * [mix mx.fit] `--check` for struck notes gives the attack, the gap in third-octave bands over the first 20, 60 and 150 ms read through windows that short, and how many of the recordings' strong peaks as the note starts the synth lacks; `--window` reads the ERB bands of the `--note` rows through windows of so many milliseconds, so they show the strike
+
+### 2. Bug fixes
+
+  * [mix mx.fit] The struck fit keeps a stiff string's overtone too sharp for a harmonic at its own frequency, where it fitted a peak on its skirt; reads each partial's rise at the strike, where it started every partial at once; and reads the noise between the partials, so a line too close to its neighbour to part is not fitted as noise across its band
+
 ## v0.3.0 (2026-11-24)
 
 ### 1. Enhancements

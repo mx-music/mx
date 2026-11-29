@@ -142,7 +142,10 @@ defmodule Mx.Fit.Struck do
   Returns one check a recording, with its `note`, `velocity`, `kept`, `erb` gap, `stretch` as the
   mean gap in ERB bands over the 50 ms furthest off and the seconds after the strike it starts at,
   `levels` of the recording and the render over their first half second, and `partials`, each
-  partial with its `ratio`, `harmonic`, `below` the loudest in dB, `strike` gap and `mean` gap.
+  partial with its `ratio`, `harmonic`, `below` the loudest in dB, `strike` gap and `mean` gap,
+  the `attack` as the mean gap over third-octave bands from the strike to 20 ms, 20 to 60 ms and
+  60 to 150 ms, each read through one window that long, and the recording's peaks within 30 dB of
+  its loudest as the note starts the render `lost`, as how many it lacks of how many.
   """
   def check(synth, recordings, options \\ []) when is_list(recordings) do
     recordings
@@ -178,13 +181,17 @@ defmodule Mx.Fit.Struck do
   in dB against the loudest partial.
   A partial's `at` is its ratio to the pitch and its harmonic, 0 between harmonics; a band's is
   its edges in Hz.
-  The fit is made as `figures/2` makes it with `:how` in `options`, "partials" unless given.
+  The fit is made as `figures/2` makes it with `:how` in `options`, "partials" unless given, and
+  every sound's bands are read through a window of `:window` seconds when given, such as one
+  short enough to see the strike, or else through the partials' own, eight periods of the pitch
+  long, through which the partials are always followed.
   """
   def frames(synth, recording, times, options \\ []) when is_list(times) do
     {how, options} = Keyword.pop(options, :how, "partials")
+    {window, options} = Keyword.pop(options, :window)
     {{_data, _packing, rate}, {from, _to}, _note} = struck = struck(recording, raws([recording]))
     rendered = synth && render(synth, recording, options)
-    frames = Native.frames_struck(struck, rendered, times, how)
+    frames = Native.frames_struck(struck, rendered, times, how, window && window / 1)
     %{frames | strike: from / rate + frames.strike}
   end
 
@@ -239,7 +246,10 @@ defmodule Mx.Fit.Struck do
   The checks summed up: the partials within 30 dB of each note's loudest, `strong`, and those 30
   to 60 dB down, `weaker`, each as a count and the share within 2 dB over the first 20 ms
   (`strike`), within 2 dB on average for the strong (`mean`), or within 4 dB on average for the
-  weaker; and the ERB gap at the median note and the worst.
+  weaker; the ERB gap at the median note and the worst; the `attack`, the median gap in each
+  stretch after the strike through short windows; and the recordings' strong peaks as the note
+  starts the renders lack, `lost`, of how many.
+  The attack and the lost peaks are nil where no check measured them, as a held note's does not.
   """
   def summary(checks) when is_list(checks) do
     partials = Enum.flat_map(checks, & &1.partials)
@@ -254,8 +264,29 @@ defmodule Mx.Fit.Struck do
         mean: share(strong, &(&1.mean <= 2))
       },
       weaker: %{count: length(weaker), mean: share(weaker, &(&1.mean <= 4))},
-      erb: %{median: Enum.at(erbs, div(length(erbs), 2)), worst: List.last(erbs)}
+      erb: %{median: Enum.at(erbs, div(length(erbs), 2)), worst: List.last(erbs)},
+      attack: attack(checks),
+      lost: lost(checks)
     }
+  end
+
+  defp attack(checks) do
+    case checks |> Enum.map(&Map.get(&1, :attack)) |> Enum.reject(&is_nil/1) do
+      [] ->
+        nil
+
+      attacks ->
+        attacks
+        |> Enum.zip_with(&Enum.sort/1)
+        |> Enum.map(&Enum.at(&1, div(length(&1), 2)))
+    end
+  end
+
+  defp lost(checks) do
+    case checks |> Enum.map(&Map.get(&1, :lost)) |> Enum.reject(&is_nil/1) do
+      [] -> nil
+      lost -> Enum.reduce(lost, {0, 0}, fn {m, c}, {ms, cs} -> {ms + m, cs + c} end)
+    end
   end
 
   @doc """

@@ -2,6 +2,7 @@
 //! A note's figures are its pitch and, for each partial, its ratio to the pitch and its level in dB at fixed times after the strike, falling at a last slope after them; the synth plays them as sines.
 //! They also hold the noise of the strike, as the level of white noise through each ERB band's filter at the same times.
 
+use super::attack;
 use super::bands::{band_power, erb_bands_to};
 use super::hz;
 use super::partials::{self, CLEAR, HOP, LEAD, Note, Track};
@@ -821,6 +822,10 @@ pub struct Check {
     pub pitch: (f64, f64),
     /// The room's level over each of the ERB bands in dB, where a sine at full scale reads 0 dB, or none where the recording has no room.
     pub room: Vec<f64>,
+    /// The mean gap in dB over third-octave bands in each stretch of `attack::STRETCHES` after the strike, read through windows that short, where a struck note is checked.
+    pub attack: Option<Vec<f64>>,
+    /// How many of the recording's strong peaks as the note starts the render lacks, of how many, where a struck note is checked.
+    pub lost: Option<(usize, usize)>,
 }
 
 /// A recording's fundamental, and the ratio of a render's pitch to the recording's: of the render's peak within a quarter tone of the recording's loudest partial to that partial, over the frames where a partial's frequency is read.
@@ -988,6 +993,8 @@ fn compare(
         levels: (10.0 * total_theirs.log10(), 10.0 * total_ours.log10()),
         pitch,
         room,
+        attack: Some(attack::gaps(recording, rate, rendered, render_rate, top)),
+        lost: Some(attack::lost(&theirs, &ours, ratio, shift)),
     }
 }
 
@@ -1036,8 +1043,10 @@ pub fn frames(
     (figures, theirs): (Figures, Note),
     synth: Option<(&[f64], f64)>,
     times: &[f64],
+    window: Option<f64>,
 ) -> Frames {
     let Recording {
+        sound,
         rate,
         note,
         seconds,
@@ -1054,17 +1063,16 @@ pub fn frames(
     for partial in &mut noise.partials {
         partial.levels.fill(SILENT);
     }
-    let own_spectra = partials::spectra(&own, rate, hz(note), seconds);
-    let struck = own_spectra.struck() as usize;
-    let apart = |figures: &Figures| {
-        partials::spectra_from(
-            &render(figures, rate, 0.05, seconds + 0.3),
-            rate,
-            hz(note),
-            seconds,
-            struck,
-        )
+    // The partials are followed through their own long windows, which part them; the bands are read through the window given when there is one, such as one short enough to see the strike.
+    let long = |sound: &[f64], at: f64, struck: usize| {
+        partials::spectra_from(sound, at, hz(note), seconds, struck)
     };
+    let banded = |sound: &[f64], at: f64, struck: usize| {
+        window.map(|window| {
+            partials::spectra_through(sound, at, (window * at).round() as usize, seconds, struck)
+        })
+    };
+    let struck = partials::strike(&own);
     let freqs: Vec<f64> = theirs
         .partials
         .iter()
@@ -1098,21 +1106,30 @@ pub fn frames(
             .log10()
     };
     let recorded: Vec<Vec<f64>> = theirs.partials.iter().map(|t| t.levels.clone()).collect();
-    let recorded_bands = erb_levels(&theirs.spectra, &bands);
+    let recorded_bands = erb_levels(
+        banded(sound, rate, partials::strike(sound))
+            .as_ref()
+            .unwrap_or(&theirs.spectra),
+        &bands,
+    );
     let (track_target, band_target) = (tracks_total(&recorded), bands_total(&recorded_bands));
     // Each sound's tracks and bands, and the shifts that bring its own render's totals to the recording's.
-    let measured = |sound: &[f64], spectra: &partials::Spectra, ratio: f64| {
+    let measured = |sound: &[f64], at: f64, struck: usize, ratio: f64| {
         let freqs: Vec<f64> = freqs.iter().map(|f| f * ratio).collect();
         let moved: Vec<(f64, f64)> = bands
             .iter()
             .map(|(low, high)| (low * ratio, high * ratio))
             .collect();
+        let spectra = long(sound, at, struck);
         (
-            partials::follow(sound, spectra, &freqs),
-            erb_levels(spectra, &moved),
+            partials::follow(sound, &spectra, &freqs),
+            erb_levels(
+                banded(sound, at, struck).as_ref().unwrap_or(&spectra),
+                &moved,
+            ),
         )
     };
-    let (own_tracks, own_bands) = measured(&own, &own_spectra, 1.0);
+    let (own_tracks, own_bands) = measured(&own, rate, struck, 1.0);
     let shifts = (
         track_target - tracks_total(&own_tracks),
         band_target - bands_total(&own_bands),
@@ -1126,8 +1143,9 @@ pub fn frames(
         false,
     )];
     if let Some((synth, synth_rate)) = synth {
-        let spectra = partials::spectra(synth, synth_rate, hz(note), seconds);
-        let (tracks, levels) = measured(synth, &spectra, tuning(&theirs, &spectra, note).1);
+        let struck = partials::strike(synth);
+        let tuned = tuning(&theirs, &long(synth, synth_rate, struck), note).1;
+        let (tracks, levels) = measured(synth, synth_rate, struck, tuned);
         let shift = (
             track_target - tracks_total(&tracks),
             band_target - bands_total(&levels),
@@ -1137,8 +1155,7 @@ pub fn frames(
     sounds.push(("fit".to_string(), own_tracks, own_bands, shifts, true));
     for (name, figures) in [("sines", &sines), ("noise", &noise)] {
         let rendered = render(figures, rate, 0.05, seconds + 0.3);
-        let spectra = apart(figures);
-        let (tracks, levels) = measured(&rendered, &spectra, 1.0);
+        let (tracks, levels) = measured(&rendered, rate, struck, 1.0);
         sounds.push((name.to_string(), tracks, levels, shifts, false));
     }
     let loudest = loudest(&theirs);

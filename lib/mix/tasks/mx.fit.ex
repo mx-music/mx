@@ -41,12 +41,20 @@ defmodule Mix.Tasks.Mx.Fit do
   played with no synth, which is the closest the synth can come.
   The check also names the 50 ms furthest off in ERB bands, the note it is in and where it starts,
   as a sound can match on average over a note and still be far off for a moment of it.
+  For struck notes it also gives the attack, the gap in third-octave bands from the strike to
+  20 ms, 20 to 60 ms and 60 to 150 ms read through windows that short, where the partials' long
+  windows blur the strike, and how many of the recordings' peaks within 30 dB of the loudest as
+  the note starts the synth lacks, as a partial the fit loses sounds as noise beside it.
   `--own` with `--check` prints the fit's figures alone and renders no synth, so it runs before
   the synth plays the figures.
   `--note` and `--vel` with `--check`, such as `--note C2 --vel 80`, print that one recording
   beside the synth and the fit's own render instead, frame by frame: each partial within 60 dB of
   the loudest and each ERB band, every 5 ms from 5 ms before the strike to 100 ms after, with the
   fit's sines and noise apart.
+  `--window` with milliseconds, such as `--window 5`, reads every sound's ERB bands in those rows
+  through a window that long instead of the partials' own, eight periods of the pitch and 80 ms
+  at least, so the rows show the strike the long windows blur; the partials are still followed
+  through their own windows, which part them.
   `--until` with seconds carries the rows on to that time in 24 steps, and `--csv` with a file
   name also writes the figures as a table.
   `--tour` writes a WAV file of twelve recordings, or as many as `--count` gives, each followed by
@@ -143,6 +151,7 @@ defmodule Mix.Tasks.Mx.Fit do
           note: :string,
           vel: :integer,
           until: :float,
+          window: :float,
           csv: :string,
           tour: :string,
           count: :integer,
@@ -279,8 +288,20 @@ defmodule Mix.Tasks.Mx.Fit do
       (opts[:note] || opts[:vel]) && !(opts[:check] && opts[:note] && opts[:vel]) ->
         Mx.Command.fail("--note and --vel go together, with --check")
 
-      (opts[:until] || opts[:csv]) && !opts[:note] ->
-        Mx.Command.fail("--until and --csv need --note and --vel")
+      true ->
+        check_rows!(opts)
+    end
+  end
+
+  defp check_rows!(opts) do
+    window = opts[:window]
+
+    cond do
+      (opts[:until] || opts[:csv] || window) && !opts[:note] ->
+        Mx.Command.fail("--until, --csv and --window need --note and --vel")
+
+      window && (window < 1 or window > 250) ->
+        Mx.Command.fail("give --window in milliseconds from 1 to 250, not #{window}")
 
       true ->
         :ok
@@ -352,7 +373,7 @@ defmodule Mix.Tasks.Mx.Fit do
     first = if kind == :held, do: "over the attack", else: "over the first 20 ms"
     first_short = if kind == :held, do: "attack", else: "first 20 ms"
     average = if kind == :held, do: "on average where it holds", else: "on average"
-    %{strong: strong, weaker: weaker, erb: erb} = Struck.summary(checks)
+    %{strong: strong, weaker: weaker, erb: erb} = summary = Struck.summary(checks)
     fit = Map.has_key?(hd(checks), :own) && checks |> Enum.map(& &1.own) |> Struck.summary()
     count = length(checks)
     IO.puts("#{heading} against #{count} recordings")
@@ -377,6 +398,7 @@ defmodule Mix.Tasks.Mx.Fit do
         " dB at the worst, #{note}" <> the_fit(fit && decimals(fit.erb.worst))
 
     IO.puts("ERB bands: #{median}; #{worst}")
+    print_attack(summary, fit, checks)
     print_stretch(checks, kind)
     checks |> Struck.pitch() |> print_pitch(render)
     print_partials(checks, first_short)
@@ -386,6 +408,30 @@ defmodule Mix.Tasks.Mx.Fit do
 
     print_notes(checks)
     print_room(checks)
+  end
+
+  defp print_attack(%{attack: nil}, _fit, _checks), do: :ok
+
+  defp print_attack(%{attack: attack, lost: {missing, count}}, fit, checks) do
+    gaps = Enum.map_join(attack, ", ", &decimals/1)
+    fit_gaps = fit && fit.attack && Enum.map_join(fit.attack, ", ", &decimals/1)
+
+    IO.puts(
+      "attack in third octaves through short windows: #{gaps} dB at the median note over " <>
+        "0-20, 20-60 and 60-150 ms" <> the_fit(fit_gaps)
+    )
+
+    fit_missing = fit && fit.lost && elem(fit.lost, 0)
+
+    most = Enum.max_by(checks, &elem(&1.lost, 0))
+    most_missing = elem(most.lost, 0)
+    most_label = Struck.label(most)
+    most = if most_missing > 0, do: ", most at #{most_label}, #{most_missing}", else: ""
+
+    IO.puts(
+      "#{count} peaks within 30 dB of the loudest as the note starts: " <>
+        "#{missing} lacking" <> the_fit(fit_missing) <> most
+    )
   end
 
   defp print_room(checks) do
@@ -455,7 +501,10 @@ defmodule Mix.Tasks.Mx.Fit do
     note = note!(opts[:note])
     recording = recording!(recordings, note, opts[:vel])
     times = times(opts[:until])
-    frames = Struck.frames(synth || nil, recording, times, [how: how(opts)] ++ options)
+    window = opts[:window] && opts[:window] / 1000
+
+    frames =
+      Struck.frames(synth || nil, recording, times, [how: how(opts), window: window] ++ options)
 
     cents =
       :erlang.float_to_binary(1200 * :math.log2(frames.pitch / Signal.hz(note)), decimals: 1)
@@ -478,7 +527,9 @@ defmodule Mix.Tasks.Mx.Fit do
     IO.puts(row_line("ms", Enum.map(milliseconds, &Integer.to_string/1)))
 
     for rows <- frames.partials, do: print_rows(partial_name(rows.at), rows)
-    IO.puts("\nERB bands")
+    window = opts[:window] && decimals(opts[:window])
+    through = if window, do: ", read through #{window} ms windows", else: ""
+    IO.puts("\nERB bands#{through}")
     for rows <- frames.bands, do: print_rows(band_name(rows.at), rows)
 
     if csv = opts[:csv] do

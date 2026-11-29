@@ -56,7 +56,17 @@ pub fn spectra(sound: &[f64], rate: f64, f0: f64, seconds: f64) -> Spectra {
 
 /// The spectra from a strike at a given sample, for a sound whose own loudest moment does not mark it.
 pub fn spectra_from(sound: &[f64], rate: f64, f0: f64, seconds: f64, struck: usize) -> Spectra {
-    let window = window(rate, f0);
+    spectra_through(sound, rate, window(rate, f0), seconds, struck)
+}
+
+/// The spectra from a strike at a given sample through a Hann window of `window` samples, in place of one eight periods long.
+pub fn spectra_through(
+    sound: &[f64],
+    rate: f64,
+    window: usize,
+    seconds: f64,
+    struck: usize,
+) -> Spectra {
     let size = (2 * window).next_power_of_two();
     let fft = FftPlanner::<f64>::new().plan_fft_forward(size);
     let hann: Vec<f64> = (0..window)

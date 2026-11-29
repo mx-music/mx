@@ -245,9 +245,12 @@ defmodule Mx.Engine.Mxs.Native do
   @doc """
   A recording of a struck note beside a render of it, or the fit's own render alone when
   `rendered` is nil, frame by frame at `times` seconds after the strike, as
-  `Mx.Fit.Struck.frames/4` gives them, fitted as `how` says.
+  `Mx.Fit.Struck.frames/4` gives them, fitted as `how` says, its bands read through a `window`
+  of so many seconds, or the partials' own when nil.
   """
-  def frames_struck(_recording, _rendered, _times, _how), do: :erlang.nif_error(:nif_not_loaded)
+  def frames_struck(_recording, _rendered, _times, _how, _window) do
+    :erlang.nif_error(:nif_not_loaded)
+  end
 
   @doc """
   A tour for listening of recordings, each as `fit_struck/1` takes it, beside a render as
