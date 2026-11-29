@@ -930,9 +930,9 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "mxs"
-version = "0.7.3"
+version = "0.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95684a030955f077a3cb3d43e143f3f7c41746c012e94cd8ca3afa10611791fb"
+checksum = "6b8712eb52715293ed7a9d89b6bdb29ab25e6b5355e50573339774541ca0ca1a"
 dependencies = [
  "claxon",
  "cpal",
