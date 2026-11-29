@@ -1044,6 +1044,9 @@ defmodule Mix.Tasks.Mx.MeasureTest do
     end
   end
 
+  # The University of Iowa Electronic Music Studios' guitar recordings, from
+  # https://theremin.music.uiowa.edu/MISguitar.html, in the folder MX_IOWA_GUITAR names; each file
+  # comes mono and stereo, and the mono ones are measured.
   describe "the Iowa guitar recordings" do
     @describetag :iowa
 
@@ -1056,18 +1059,18 @@ defmodule Mix.Tasks.Mx.MeasureTest do
     end
 
     test "finds 3 notes in the A string's A2 to B2", %{dir: dir} do
-      path = Path.join(dir, "Guitar.mf.sulA.A2B2.aif")
+      path = Path.join(dir, "Guitar.mf.sulA.A2B2.mono.aif")
       output = capture_io(fn -> Mix.Tasks.Mx.Measure.run(["#{path}:A2"]) end)
-      assert output =~ "Guitar.mf.sulA.A2B2.aif: 3 notes, a2 as2 b2"
+      assert output =~ "Guitar.mf.sulA.A2B2.mono.aif: 3 notes, a2 as2 b2"
     end
 
     test "measures the fades mx's guitar was built on, over the 15 files played mf", %{dir: dir} do
       args =
         dir
-        |> Path.join("Guitar.mf.*.aif")
+        |> Path.join("Guitar.mf.*.mono.aif")
         |> Path.wildcard()
         |> Enum.map(fn path ->
-          [_, first] = Regex.run(~r/\.([A-G]b?\d)[A-G]?b?\d*\.aif$/, path)
+          [_, first] = Regex.run(~r/\.([A-G]b?\d)[A-G]?b?\d*\.mono\.aif$/, path)
           "#{path}:#{first}"
         end)
 
