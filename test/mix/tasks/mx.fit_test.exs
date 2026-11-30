@@ -1041,9 +1041,9 @@ defmodule Mix.Tasks.Mx.FitTest do
     end
   end
 
-  # The University of Iowa Electronic Music Studios' marimba, xylophone and vibraphone recordings,
-  # from https://theremin.music.uiowa.edu/MISmarimba.html and the pages beside it, in the folders
-  # MX_IOWA_MARIMBA, MX_IOWA_XYLOPHONE and MX_IOWA_VIBRAPHONE name.
+  # The University of Iowa Electronic Music Studios' marimba, xylophone, vibraphone and bells
+  # recordings, from https://theremin.music.uiowa.edu/MISmarimba.html and the pages beside it, in
+  # the folders MX_IOWA_MARIMBA, MX_IOWA_XYLOPHONE, MX_IOWA_VIBRAPHONE and MX_IOWA_BELLS name.
   describe "the Iowa mallet recordings" do
     @describetag :iowa
 
@@ -1055,7 +1055,8 @@ defmodule Mix.Tasks.Mx.FitTest do
       %{
         marimba: folder.("MX_IOWA_MARIMBA"),
         xylophone: folder.("MX_IOWA_XYLOPHONE"),
-        vibraphone: folder.("MX_IOWA_VIBRAPHONE")
+        vibraphone: folder.("MX_IOWA_VIBRAPHONE"),
+        bells: folder.("MX_IOWA_BELLS")
       }
     end
 
@@ -1135,6 +1136,34 @@ defmodule Mix.Tasks.Mx.FitTest do
         )
 
       assert median <= 3 and worst <= 6
+    end
+
+    # The bars ring overtones above 8 kHz, so the check follows them to 16 kHz; the worst note,
+    # B6 at ff, is as far off in the fit's own render.
+    @tag timeout: 600_000
+    test "--check finds glockenspiel within 1.5 dB in ERB bands at the median note and 9 dB at the worst from C6 to B6",
+         %{bells: bells} = ctx do
+      list =
+        write_list(ctx, [
+          "C6:B6 40 kept #{bells}/bells.plastic.pp.C6B6.aif",
+          "C6:B6 80 kept #{bells}/bells.plastic.mf.C6B6.aif",
+          "C6:B6 127 kept #{bells}/bells.plastic.ff.C6B6.aif"
+        ])
+
+      output =
+        capture_io(fn ->
+          Mix.Tasks.Mx.Fit.run(["glockenspiel", "--struck", list, "--top", "16000", "--check"])
+        end)
+
+      assert output =~ "glockenspiel against 36 recordings"
+
+      [median, worst] =
+        captures(
+          ~r/ERB bands: ([\d.]+) dB at the median note, the fit [\d.]+; ([\d.]+) dB at the worst/,
+          output
+        )
+
+      assert median <= 1.5 and worst <= 9
     end
 
     @tag :gpu
@@ -1376,6 +1405,47 @@ defmodule Mix.Tasks.Mx.FitTest do
 
       assert output =~ "EWHarp_Normal_C3_v3_RR1.wav: c4\n"
       assert {_times, [%{note: 60}]} = out |> File.read!() |> figures()
+    end
+
+    # Each file is named an octave below the string it sounds; the worst note, F#6 at the louder
+    # strength, is as far off in the fit's own render.
+    @tag timeout: 900_000
+    test "--check finds harp at each string's pitch and soft level, and within 3.5 dB in ERB bands at the median note and 6.5 dB at the worst",
+         %{dir: dir} = ctx do
+      files = dir |> Path.join("Composite Chordophones/Folk Harp/*_RR1.wav") |> Path.wildcard()
+
+      lines =
+        for path <- files,
+            [_, name, octave, layer] = Regex.run(~r/_([A-G]#?)(\d)_v(\d)_RR1/, path) do
+          sounding = String.to_integer(octave) + 1
+          velocity = if layer == "2", do: 64, else: 127
+          "#{name}#{sounding} #{velocity} kept #{path}"
+        end
+
+      list = write_list(ctx, lines)
+
+      output =
+        capture_io(fn ->
+          Mix.Tasks.Mx.Fit.run(["harp", "--struck", list, "--top", "16000", "--check"])
+        end)
+
+      assert output =~ "harp against 57 recordings"
+      refute output =~ ~r/synth plays .* cents from its name/
+
+      [median, worst] =
+        captures(
+          ~r/ERB bands: ([\d.]+) dB at the median note, the fit [\d.]+; ([\d.]+) dB at the worst/,
+          output
+        )
+
+      assert median <= 3.5 and worst <= 6.5
+
+      for [recorded, rendered] <-
+            Regex.scan(~r/vel 64: recordings (-?[\d.]+) dB, synth (-?[\d.]+) dB/, output,
+              capture: :all_but_first
+            ) do
+        assert_in_delta String.to_float(recorded), String.to_float(rendered), 1
+      end
     end
 
     @tag timeout: 600_000

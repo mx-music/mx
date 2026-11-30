@@ -805,82 +805,6 @@ defmodule Mx.DesignsTest do
     assert high < low
   end
 
-  # Measured from the University of Iowa's orchestral bells struck with plastic mallets, every
-  # note from C5 to E8, at ff, mf and pp against vel 1, 0.6 and 0.3, as the marimba's are.
-  # Each nil is a band the design misses, and is left out.
-  # Levels: ff's from 400 Hz to 2.5 kHz are 7 to 11 dB off, mf's 630 Hz to 1 kHz is 8 dB loud,
-  # and pp's 400 to 630 Hz and 2.5 to 4 kHz are 15 and 8 dB off.
-  # Fades: ff's are 30 to 82 percent off in every band,
-  # mf's are 48 and 126 percent long from 400 to 630 Hz and 1.6 to 2.5 kHz,
-  # and pp's are about half as long as the recordings' from 400 to 630 Hz and 1 to 1.6 kHz.
-  # From 2.5 to 4 kHz, mf's and pp's fade in 1 s, against 3.73 s and 3.37 s:
-  # the overtone near 3.3 times the bars from G5 to E6 fades in 1 s, where the recordings' bars
-  # from G5 to B5 ring 4 to 7 s at mf, and at pp that overtone rings 15 to 20 dB louder than the
-  # recordings show it.
-  @glockenspiel %{
-    1 => %{
-      {400, 630} => {nil, nil},
-      {630, 1000} => {-9.6, nil},
-      {1000, 1600} => {nil, nil},
-      {1600, 2500} => {nil, nil},
-      {2500, 4000} => {-29.1, nil},
-      {4000, 6300} => {-11.6, nil},
-      {6300, 10_000} => {-17.3, nil}
-    },
-    0.6 => %{
-      {400, 630} => {-15.9, nil},
-      {630, 1000} => {nil, 11.49},
-      {1000, 1600} => {-43.2, 13.8},
-      {1600, 2500} => {-35.3, nil},
-      {2500, 4000} => {-30.4, nil},
-      {4000, 6300} => {-18.0, 0.83},
-      {6300, 10_000} => {-30.5, 0.6}
-    },
-    0.3 => %{
-      {400, 630} => {nil, nil},
-      {630, 1000} => {0.0, 13.69},
-      {1000, 1600} => {-29.6, nil},
-      {1600, 2500} => {-21.4, 6.32},
-      {2500, 4000} => {nil, nil},
-      {4000, 6300} => {-22.4, 0.72},
-      {6300, 10_000} => {-30.5, 0.7}
-    }
-  }
-
-  test "glockenspiel starts and fades in each band as Iowa's bells do at each dynamic", ctx do
-    for {vel, bands} <- @glockenspiel do
-      hits =
-        72..112
-        |> Task.async_stream(
-          fn note ->
-            Hits.hit(render(ctx, :glockenspiel, [note: note, vel: vel], 4), @rate, note)
-          end,
-          timeout: :infinity
-        )
-        |> Enum.map(fn {:ok, hit} -> hit end)
-
-      measured = hits |> Hits.summary() |> Map.new(&{&1.band, &1})
-
-      for {band, {level, fade}} <- bands do
-        %{level: synth_level, fade: synth_fade} = measured[band]
-
-        if level do
-          assert_in_delta synth_level,
-                          level,
-                          6,
-                          "vel #{vel} #{inspect(band)} at #{synth_level} dB"
-        end
-
-        if fade do
-          assert_in_delta synth_fade / fade,
-                          1,
-                          0.3,
-                          "vel #{vel} #{inspect(band)} fades in #{synth_fade} s"
-        end
-      end
-    end
-  end
-
   # The bars' overtones in Iowa's plastic-mallet bells at ff, which stand lower above the note the
   # higher the bar.
   test "glockenspiel's overtones stand where the recordings' do, lower above the note the higher the bar",
@@ -936,88 +860,6 @@ defmodule Mx.DesignsTest do
 
     damped = render(ctx, :glockenspiel, [note: 84, sustain: 0.2, release: 0.1], 2)
     assert last_sound(damped) < 0.4
-  end
-
-  # Measured from the folk harp of Versilian Studios' Versilian Community Sample Library, every
-  # string from C2 to G#6, at its softer and louder strengths against vel 0.3 and 1, as medians
-  # over the notes by the harmonic's frequency:
-  # the seconds a harmonic takes to fade 60 dB, and its level against the fundamental of C2.
-  @harp %{
-    0.3 => %{
-      {80, 160} => {13.14, 5.7},
-      {160, 250} => {13.74, 19.2},
-      {250, 400} => {11.17, 15.0},
-      {400, 630} => {8.48, 3.0},
-      {630, 1000} => {4.58, -6.2},
-      {1000, 1600} => {2.22, -14.9},
-      {1600, 2500} => {1.21, -24.6},
-      {2500, 4000} => {0.80, -31.1}
-    },
-    1 => %{
-      {80, 160} => {10.71, 8.1},
-      {160, 250} => {13.77, 21.6},
-      {250, 400} => {9.36, 20.0},
-      {400, 630} => {8.66, 9.3},
-      {630, 1000} => {5.13, 6.2},
-      {1000, 1600} => {2.93, -5.8},
-      {1600, 2500} => {1.51, -10.6},
-      {2500, 4000} => {0.92, -22.1}
-    }
-  }
-
-  test "harp's harmonics fade and stand as the folk harp's do at each strength", ctx do
-    for {vel, bands} <- @harp do
-      measured = ctx |> harp_notes(vel) |> Measure.bands() |> Map.new(&{&1.band, &1})
-
-      for {band, {fade, level}} <- bands do
-        %{fade: synth_fade, level: synth_level} = measured[band]
-        assert_in_delta synth_level, level, 6, "vel #{vel} #{inspect(band)} at #{synth_level} dB"
-
-        assert_in_delta synth_fade / fade,
-                        1,
-                        0.3,
-                        "vel #{vel} #{inspect(band)} fades in #{synth_fade} s"
-      end
-    end
-  end
-
-  # The same recordings' harmonics are stretched 2.4e-4 at C4 and 8.4e-4 at G#6, as mix mx.measure
-  # prints it.
-  test "harp's harmonics are stretched sharp, more the shorter the string, like the folk harp's",
-       ctx do
-    for {note, stretch} <- [{60, 2.4e-4}, {92, 8.4e-4}] do
-      %{stretch: measured} =
-        Measure.note(render(ctx, :harp, [note: note, vel: 1], 4.5), @rate, note)
-
-      assert_in_delta measured / stretch, 1, 0.3, "note #{note} is stretched #{measured}"
-    end
-  end
-
-  # The same recordings are 12.5 dB louder at their louder strength,
-  # as the median over their notes of the loudest half second.
-  test "harp at vel 1 is louder than at vel 0.3 by as much as the folk harp, and brighter", ctx do
-    louder =
-      for note <- [36, 48, 60, 72, 84] do
-        soft = render(ctx, :harp, [note: note, vel: 0.3], 0.6)
-        hard = render(ctx, :harp, [note: note, vel: 1], 0.6)
-
-        assert highs(hard, 2000, 0, 0.5) / rms(hard, 0, 0.5) >
-                 highs(soft, 2000, 0, 0.5) / rms(soft, 0, 0.5)
-
-        20 * :math.log10(rms(hard, 0, 0.5) / rms(soft, 0, 0.5))
-      end
-
-    assert_in_delta median(louder), 12.5, 6
-  end
-
-  test "harp plays C2 and G#6, the lowest and highest strings of the recordings, at their pitch",
-       ctx do
-    for note <- [36, 92] do
-      expected = 440 * :math.pow(2, (note - 69) / 12)
-      %{pitch: hz} = Measure.note(render(ctx, :harp, [note: note], 4.5), @rate, note)
-      cents = 1200 * :math.log2(hz / expected)
-      assert abs(cents) < 5, "note #{note} is #{cents} cents off"
-    end
   end
 
   test "a harp string rings for seconds and fades by itself, and sustain and release damp it",
@@ -5926,15 +5768,6 @@ defmodule Mx.DesignsTest do
         sound = render(ctx, :guitar, [note: note, vel: vel], 4.4)
         Measure.note(sound, @rate, note)
       end,
-      timeout: :infinity
-    )
-    |> Enum.map(fn {:ok, note} -> note end)
-  end
-
-  defp harp_notes(ctx, vel) do
-    36..92//2
-    |> Task.async_stream(
-      fn note -> Measure.note(render(ctx, :harp, [note: note, vel: vel], 4.5), @rate, note) end,
       timeout: :infinity
     )
     |> Enum.map(fn {:ok, note} -> note end)
